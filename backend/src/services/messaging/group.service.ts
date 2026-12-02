@@ -60,6 +60,10 @@ export interface GroupResult {
     createdAt: Date;
 
 }
+export interface GroupDetails extends GroupResult {
+    myRole: ParticipantRole;
+    members: GroupMember[];
+}
 
 export interface GroupInboxResult {
     type: "gc";
@@ -85,10 +89,7 @@ export interface GroupInboxResult {
     lastActivityAt: Date;
 }
 
-export interface GroupDetails extends GroupResult {
-    myRole: ParticipantRole;
-    members: GroupMember[];
-}
+
 
 export interface DiscoverableGroupResult {
     conversationId: string;
@@ -406,21 +407,38 @@ export const getDiscoverableGroups = async (
     }
 };
 
+export type JoinGroupOutcome =
+    | { conversationId: string; joined: true; member: GroupMember }
+    | { conversationId: string; joined: false };
+
 export const joinDiscoverableGroup = async (
     conversationId: string,
     userId: string,
-) => {
-    const result = await joinDiscoverableGroupRepository(conversationId, userId);
+): Promise<JoinGroupOutcome> =>
+    withGroupLock(conversationId, async (client): Promise<JoinGroupOutcome> => {
+        const result = await joinDiscoverableGroupRepository(
+            conversationId,
+            userId,
+            client,
+        );
 
-    if (result.status === "not_found") {
-        throw new ApiError(404, "Group not found");
-    }
+        if (result.status === "not_found") {
+            throw new ApiError(404, "Group not found");
+        }
 
-    return {
-        conversationId,
-        joined: result.status === "joined",
-    };
-};
+        if (result.status === "already_member") {
+            return { conversationId, joined: false };
+        }
+
+        // Same shape addMember returns, so the existing socket event works.
+        const member = await findMember(conversationId, userId, client);
+
+        if (!member) {
+            throw new Error("Member joined but could not be read back");
+        }
+
+        return { conversationId, joined: true, member };
+    });
 
 export const getGroupInbox = async (
     userId: string,

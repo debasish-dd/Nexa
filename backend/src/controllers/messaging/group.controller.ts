@@ -232,10 +232,10 @@ const UUID_RE =
 
 export const joinGroup = asyncHandler(async (req: Request, res: Response) => {
     const callerId = getCallerId(req);
-    const { conversationId } = req.params;
+    const conversationId = getParam(req, "conversationId");
 
     // A malformed id would make Postgres throw and turn into a 500.
-    if (!conversationId || !UUID_RE.test(conversationId)) {
+    if (!UUID_RE.test(conversationId)) {
         throw new ApiError(404, "Group not found");
     }
 
@@ -244,9 +244,13 @@ export const joinGroup = asyncHandler(async (req: Request, res: Response) => {
         callerId,
     );
 
-    // Their open connections start receiving this group's live messages.
     if (result.joined) {
+        // Join first, so the new member receives the event too.
         joinConversationRoom(callerId, conversationId);
+        emitToConversation(conversationId, "group:member-added", {
+            conversationId,
+            member: result.member,
+        });
     }
 
     return res
@@ -255,7 +259,7 @@ export const joinGroup = asyncHandler(async (req: Request, res: Response) => {
             new ApiResponse(
                 200,
                 result.joined ? "Joined group" : "Already a member",
-                result,
+                { conversationId, joined: result.joined },
             ),
         );
 });
